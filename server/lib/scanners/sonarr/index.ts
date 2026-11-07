@@ -255,16 +255,6 @@ class SonarrScanner
         tvShow = await this.tmdb.getTvShowForScan({ tvId: media.tmdbId });
       }
 
-      if (media) {
-        await this.failUnfulfillableRequests(media, server4k, {
-          seasons: sonarrSeries.seasons.map((s) => ({
-            seasonNumber: s.seasonNumber,
-            monitored: s.monitored,
-            episodeFileCount: s.statistics?.episodeFileCount ?? 0,
-          })),
-        });
-      }
-
       const tmdbId = tvShow.id;
       this.tmdbIdsByTvdbId.set(sonarrSeries.tvdbId, tmdbId);
       const metadataProvider = tvShow.keywords.results.some(
@@ -385,7 +375,7 @@ class SonarrScanner
   private async resetOrphanedShow(media: Media, is4k: boolean) {
     const statusKey = is4k ? 'status4k' : 'status';
     if (media[statusKey] !== MediaStatus.PROCESSING) return;
-    await this.failUnfulfillableRequests(media, is4k, null);
+    await this.failRemovedRequests(media, is4k);
     media[statusKey] = MediaStatus.UNKNOWN;
     for (const season of media.seasons) {
       if (season[statusKey] === MediaStatus.PROCESSING) {

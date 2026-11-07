@@ -1084,46 +1084,6 @@ describe('Sonarr Scanner', () => {
       assert.strictEqual(updated4k.status, MediaRequestStatus.FAILED);
     });
 
-    it('fails the approved request when a requested season is unmonitored without files', async () => {
-      const request = await seedSeasonRequest(2100, 2100);
-      getTvShowImpl = async () => fakeTmdbShow(2100, tmdbSeasons(1, 2));
-
-      configureSonarr([{ syncEnabled: true }]);
-      getSeriesImpl = async () => [
-        fakeSonarrSeries({
-          tvdbId: 2100,
-          seasons: [sonarrSeason(1, false, 0), sonarrSeason(2, true, 0)],
-        }),
-      ];
-
-      await sonarrScanner.run();
-
-      const updated = await reload(request);
-      assert.strictEqual(updated.status, MediaRequestStatus.FAILED);
-      assert.strictEqual(updated.failureKind, 'permanent');
-      assert.strictEqual(
-        updated.failureReason,
-        'Season(s) 1 not monitored in Sonarr'
-      );
-    });
-
-    it('fails the approved request when a requested season is missing from Sonarr', async () => {
-      const request = await seedSeasonRequest(2101, 2101);
-      getTvShowImpl = async () => fakeTmdbShow(2101, tmdbSeasons(1, 2));
-
-      configureSonarr([{ syncEnabled: true }]);
-      getSeriesImpl = async () => [
-        fakeSonarrSeries({ tvdbId: 2101, seasons: [sonarrSeason(2, true, 0)] }),
-      ];
-
-      await sonarrScanner.run();
-
-      assert.strictEqual(
-        (await reload(request)).status,
-        MediaRequestStatus.FAILED
-      );
-    });
-
     it('keeps the request approved when only an unrequested season is unmonitored', async () => {
       const request = await seedSeasonRequest(2102, 2102);
       getTvShowImpl = async () => fakeTmdbShow(2102, tmdbSeasons(1, 2));
@@ -1593,7 +1553,7 @@ describe('Sonarr Scanner', () => {
       return request;
     }
 
-    it('fails the request when Sonarr unmonitored a requested season', async () => {
+    it('does not fail the request when Sonarr unmonitored a requested season, the full scan resolves it', async () => {
       const request = await seedLinked(2200);
       getSeriesByIdImpl = async (id) =>
         fakeSonarrSeries({
@@ -1606,7 +1566,7 @@ describe('Sonarr Scanner', () => {
 
       assert.strictEqual(
         (await reload(request)).status,
-        MediaRequestStatus.FAILED
+        MediaRequestStatus.APPROVED
       );
     });
 
