@@ -52,14 +52,6 @@ interface ProcessOptions {
   hasFile?: boolean;
 }
 
-export interface ArrItemState {
-  seasons: {
-    seasonNumber: number;
-    monitored: boolean;
-    episodeFileCount: number;
-  }[];
-}
-
 export interface ProcessableSeason {
   seasonNumber: number;
   totalEpisodes: number;
@@ -717,48 +709,25 @@ class BaseScanner<T> {
   }
 
   /**
-   * Fails APPROVED requests of media still PROCESSING once the arr can no
-   * longer fulfil them. FAILED keeps the request retryable, and a retry
-   * re-adds or re-monitors the item in the arr.
+   * Fails APPROVED requests of media still PROCESSING once no arr server of
+   * its profile type has the item anymore. FAILED keeps the request
+   * retryable, and a retry re-adds the item in the arr.
    *
-   * Must run before the scan resets the media or season status, since the
-   * decision depends on the status being PROCESSING.
-   *
-   * @param arrItem the Sonarr state of the series, or null when no arr server
-   * of this profile type has the item
+   * Must run before the scan resets the media status, since the decision
+   * depends on the status being PROCESSING.
    */
-  public async failUnfulfillableRequests(
-    media: Media,
-    is4k: boolean,
-    arrItem: ArrItemState | null
-  ): Promise<void> {
+  public async failRemovedRequests(media: Media, is4k: boolean): Promise<void> {
     const statusKey = is4k ? 'status4k' : 'status';
     if (media[statusKey] !== MediaStatus.PROCESSING) {
       return;
     }
 
-    await this.failRequests(media, is4k, (request) => {
-      if (!arrItem) {
-        return `Removed from ${media.mediaType === MediaType.MOVIE ? 'Radarr' : 'Sonarr'}`;
-      }
-      const lostSeasons = request.seasons
-        .map((s) => s.seasonNumber)
-        .filter((seasonNumber) => {
-          const arrSeason = arrItem.seasons.find(
-            (s) => s.seasonNumber === seasonNumber
-          );
-          return (
-            media.seasons?.find((s) => s.seasonNumber === seasonNumber)?.[
-              statusKey
-            ] === MediaStatus.PROCESSING &&
-            (!arrSeason ||
-              (!arrSeason.monitored && arrSeason.episodeFileCount === 0))
-          );
-        });
-      if (lostSeasons.length > 0) {
-        return `Season(s) ${lostSeasons.join(', ')} not monitored in Sonarr`;
-      }
-    });
+    await this.failRequests(
+      media,
+      is4k,
+      () =>
+        `Removed from ${media.mediaType === MediaType.MOVIE ? 'Radarr' : 'Sonarr'}`
+    );
   }
 
   /**
@@ -794,6 +763,32 @@ class BaseScanner<T> {
         'info',
         { requestId: request.id, mediaId: media.id, reason }
       );
+    }
+  }
+
+  /**
+   * Declines APPROVED requests bound to media that has been orphaned before completion.
+   * DECLINED clears the duplicate-request guard so the user can re-request it.
+   * Callers must load the requests relation on the media.
+   */
+  protected async declineOrphanedRequests(
+    media: Media,
+    is4k: boolean,
+    reason = 'not found in any Sonarr/Radarr server'
+  ): Promise<void> {
+    if (media.requests === undefined) {
+      throw new Error(
+        `declineOrphanedRequests called for media ${media.id} without the 'requests' relation loaded`
+      );
+    }
+
+    const orphanedRequests = (media.requests ?? []).filter(
+      (request) =>
+        request.is4k === is4k && request.status === MediaRequestStatus.APPROVED
+    );
+
+    for (const request of orphanedRequests) {
+      await this.declineRequest(media, request, reason);
     }
   }
 
@@ -849,7 +844,10 @@ class BaseScanner<T> {
     const mediaRepository = getRepository(Media);
 
     for (const { mediaId, is4k } of this.statusResetCandidates.values()) {
-      const media = await mediaRepository.findOneBy({ id: mediaId });
+      const media = await mediaRepository.findOne({
+        where: { id: mediaId },
+        relations: { requests: true },
+      });
 
       if (!media || !isAbandoned(media, is4k)) {
         continue;
@@ -869,12 +867,15 @@ class BaseScanner<T> {
         continue;
       }
 
-      await this.failRequests(
-        media,
-        is4k,
-        () =>
-          `Not monitored in ${media.mediaType === MediaType.MOVIE ? 'Radarr' : 'Sonarr'}`
-      );
+      if (media.mediaType === MediaType.MOVIE) {
+        await this.failRequests(media, is4k, () => 'Not monitored in Radarr');
+      } else {
+        await this.declineOrphanedRequests(
+          media,
+          is4k,
+          'reset to UNKNOWN after the Sonarr/Radarr entry went unmonitored with nothing downloaded'
+        );
+      }
     }
 
     const requestRepository = getRepository(MediaRequest);

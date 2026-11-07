@@ -289,7 +289,7 @@ class RadarrScanner
   private async resetOrphanedMovie(media: Media, is4k: boolean) {
     const statusKey = is4k ? 'status4k' : 'status';
     if (media[statusKey] !== MediaStatus.PROCESSING) return;
-    await this.failUnfulfillableRequests(media, is4k, null);
+    await this.failRemovedRequests(media, is4k);
     media[statusKey] = MediaStatus.UNKNOWN;
     await getRepository(Media).save(media);
     this.log(
