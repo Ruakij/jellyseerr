@@ -42,7 +42,10 @@ ARG COMMIT_TAG
 ENV NODE_ENV=production
 ENV COMMIT_TAG=${COMMIT_TAG}
 
-RUN apk add --no-cache tzdata
+RUN apk add --no-cache tzdata tini
+
+# The runtime needs only node, and the npm bundled with the base image carries its own vulnerable dependencies
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 USER node:node
 
@@ -76,4 +79,6 @@ RUN touch config/DOCKER && \
 
 EXPOSE 5055
 
-CMD [ "npm", "start" ]
+# node as PID 1 ignores SIGTERM, tini forwards it with the default action
+ENTRYPOINT [ "/sbin/tini", "--" ]
+CMD [ "node", "dist/index.js" ]
